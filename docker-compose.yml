@@ -1,19 +1,21 @@
 services:
   simulator:
-    image: ghcr.io/doosanrobotics/simulator:${SDK_VERSION:-sdk7_1}
+    image: ghcr.io/doosanrobotics/simulator:${SDK_VERSION:-sdk8}
     container_name: simulator
     privileged: true
     stdin_open: true
     tty: true
     ports:
       - "12345:12345"
+      - "3600:3600"
       - "3601:3601"
       - "502:502"
+      - "12350:12350/udp"
       - "12360:12360/udp"
     environment:
       - ROBOT_MODEL=${ROBOT_MODEL:-M1013}
     volumes:
-      - ./data/${SDK_VERSION:-sdk7_1}/${ROBOT_MODEL:-M1013}:/home/dra/etc/data
+      - ./data/${SDK_VERSION:-sdk8}/${ROBOT_MODEL:-M1013}:/home/dra/etc/data
     # Fixed MAC: the controller serial number is derived from it. Without this,
     # Docker assigns a random MAC on every container (re)creation and the serial
     # changes (breaks DART Store third-party modules).
@@ -27,7 +29,7 @@ services:
 
   build_fw:
     profiles: ["build"]
-    image: ghcr.io/doosanrobotics/build-module-fw:latest
+    image: ghcr.io/doosanrobotics/build-module-fw@sha256:0d7900a10da1ec08663fac179d6c67b844dfcc7458da1a100629696dee48d6d0
     container_name: build-module-fw
     stdin_open: true
     tty: true
@@ -42,7 +44,7 @@ services:
 
   build_ui:
     profiles: ["build"]
-    image: ghcr.io/doosanrobotics/build-module-ui:latest
+    image: ghcr.io/doosanrobotics/build-module-ui@sha256:57af9876d8da16eda2f1737469a35de7aa11ca5daf05eff7e54d5ecfe97d3ee4
     container_name: build-module-ui
     stdin_open: true
     tty: true

@@ -69,7 +69,7 @@ Edit `.env` to customize:
 
 | Variable | Default | Description |
 |---|---|---|
-| `SDK_VERSION` | `sdk7_1` | SDK version (`sdk2` ~ `sdk7`, `sdk7_1` = sdk7.1 for Dart-Platform v3.7.1) |
+| `SDK_VERSION` | `sdk8` | SDK version (`sdk2` ~ `sdk8`, `sdk7_1` = sdk7.1 for Dart-Platform v3.7.1) |
 | `ROBOT_MODEL` | `M1013` | Robot model (see options below) |
 | `SIMULATOR_CPU` | `4` | CPU cores allocated to simulator |
 | `SIMULATOR_MEMORY` | `2g` | Memory allocated to simulator |
@@ -98,7 +98,7 @@ Simulator data is automatically created under the directory where you run `docke
 
 ```
 data/
-└── sdk7_1/
+└── sdk8/
     └── M1013/
 ```
 
@@ -214,7 +214,7 @@ Compose reads `.env` from the directory the command runs in. Started from anywhe
 
 #### UDP ports never appear on the host
 
-`docker-compose.yml` publishes `12360/udp` (simulator discovery) and `8089/udp` (build-module-ui), but nothing on the host can reach them: Rancher Desktop's default port forwarder (SSH) forwards **TCP only**.
+`docker-compose.yml` publishes `12350/udp` and `12360/udp` (simulator discovery — sdk8 and later / sdk7 and earlier) and `8089/udp` (build-module-ui), but nothing on the host can reach them: Rancher Desktop's default port forwarder (SSH) forwards **TCP only**.
 
 **Fix:** switch to the gRPC forwarder once per installation:
 
@@ -225,14 +225,14 @@ rdctl set --experimental.virtual-machine.ssh-port-forwarder=false
 Rancher Desktop restarts automatically (about 30 seconds). Verify that the port is bound:
 
 ```shell
-lsof -iUDP:12360
+lsof -iUDP:12350   # sdk7 and earlier: 12360
 ```
 
 Repeat this after a Rancher Desktop reinstall or `rdctl factory-reset`. Not required on Windows.
 
 #### Apple Silicon: slow first start, and Rosetta must stay off
 
-The `simulator` and `build-module-fw` images are `linux/amd64` only, so on Apple Silicon they run under emulation. A noticeably slow first start is expected.
+From `sdk8` on, the `simulator` image runs natively on Apple Silicon. The `sdk7` and earlier `simulator` images and the `build-module-fw` image contain amd64 binaries, so on Apple Silicon they run under emulation, and a noticeably slow first start is expected.
 
 Do **not** enable Rancher Desktop's Rosetta support (Preferences → Virtual Machine → Emulation). It is not supported here — the simulator fails to start with it enabled.
 
@@ -343,7 +343,7 @@ On Windows, services or previous Docker sessions may occupy required host ports,
 
 | Service | Container name | Host Ports |
 |---|---|---|
-| `simulator` | `simulator` | 12345, 3601, 502, 12360 (UDP) |
+| `simulator` | `simulator` | 12345, 3600, 3601, 502, 12350 (UDP), 12360 (UDP) |
 | `build_fw` | `build-module-fw` | 5022 |
 | `build_ui` | `build-module-ui` | 5023, 3002, 8089 (UDP) |
 
@@ -351,7 +351,7 @@ On Windows, services or previous Docker sessions may occupy required host ports,
 
 ```powershell
 # Check if any required ports are already occupied
-netstat -ano | Select-String ":5023\b|:3002\b|:8089\b|:5022\b|:12345\b|:12360\b|:3601\b|:502\b"
+netstat -ano | Select-String ":5023\b|:3002\b|:8089\b|:5022\b|:12345\b|:12350\b|:12360\b|:3600\b|:3601\b|:502\b"
 ```
 
 Note the PID from the last column and identify the process:
@@ -408,7 +408,7 @@ If `data/` does not exist yet, the Docker daemon creates it as `root`, and the s
 sudo rm -rf data
 ```
 
-To reset a single robot model only, delete its folder `data/<SDK_VERSION>/<ROBOT_MODEL>` instead, e.g. `sudo rm -rf data/sdk7_1/M1013`.
+To reset a single robot model only, delete its folder `data/<SDK_VERSION>/<ROBOT_MODEL>` instead, e.g. `sudo rm -rf data/sdk8/M1013`.
 
 #### `range of CPUs is from 0.01 to N.00, as there are only N CPUs available`
 
@@ -444,7 +444,7 @@ The snap can only access files under your home directory, and not inside hidden 
 
 #### ARM64 machines
 
-The `simulator` and `build-module-fw` images contain amd64 binaries. On ARM64 Linux they run only if amd64 emulation (QEMU via binfmt_misc) is registered on the host. This guide does not cover that setup.
+From `sdk8` on, the `simulator` image runs natively on ARM64 Linux. The `sdk7` and earlier `simulator` images and the `build-module-fw` image contain amd64 binaries, so on ARM64 Linux they run only if amd64 emulation (QEMU via binfmt_misc) is registered on the host. This guide does not cover that setup.
 
 ## License
 
@@ -526,7 +526,7 @@ docker compose --profile build up -d
 
 | 변수 | 기본값 | 설명 |
 |---|---|---|
-| `SDK_VERSION` | `sdk7_1` | SDK 버전 (`sdk2` ~ `sdk7`, `sdk7_1` = sdk7.1, Dart-Platform v3.7.1) |
+| `SDK_VERSION` | `sdk8` | SDK 버전 (`sdk2` ~ `sdk8`, `sdk7_1` = sdk7.1, Dart-Platform v3.7.1) |
 | `ROBOT_MODEL` | `M1013` | 로봇 모델 (아래 목록 참고) |
 | `SIMULATOR_CPU` | `4` | 시뮬레이터에 할당할 CPU 코어 수 |
 | `SIMULATOR_MEMORY` | `2g` | 시뮬레이터에 할당할 메모리 |
@@ -555,7 +555,7 @@ docker compose --profile build down
 
 ```
 data/
-└── sdk7_1/
+└── sdk8/
     └── M1013/
 ```
 
@@ -671,7 +671,7 @@ Compose는 명령을 실행한 디렉터리에서 `.env`를 읽습니다. 다른
 
 #### 호스트에서 UDP 포트가 열리지 않습니다
 
-`docker-compose.yml`은 `12360/udp` (시뮬레이터 자동 검색)와 `8089/udp` (build-module-ui)를 노출하지만, 호스트에서는 이 포트에 접근할 수 없습니다. Rancher Desktop의 기본 포트 포워더(SSH)가 **TCP 만** 전달하기 때문입니다.
+`docker-compose.yml`은 `12350/udp`·`12360/udp` (시뮬레이터 자동 검색 — sdk8 이후 / sdk7 이전)와 `8089/udp` (build-module-ui)를 노출하지만, 호스트에서는 이 포트에 접근할 수 없습니다. Rancher Desktop의 기본 포트 포워더(SSH)가 **TCP 만** 전달하기 때문입니다.
 
 **해결:** gRPC 포워더로 전환합니다. 설치 후 한 번만 실행하면 됩니다:
 
@@ -682,14 +682,14 @@ rdctl set --experimental.virtual-machine.ssh-port-forwarder=false
 Rancher Desktop이 자동으로 재시작됩니다 (약 30초). 포트가 바인딩되었는지 확인합니다:
 
 ```shell
-lsof -iUDP:12360
+lsof -iUDP:12350   # sdk7 이전: 12360
 ```
 
 Rancher Desktop을 재설치하거나 `rdctl factory-reset`을 실행한 뒤에는 다시 설정해야 합니다. Windows에서는 필요하지 않습니다.
 
 #### Apple Silicon: 첫 실행이 느리며, Rosetta는 반드시 꺼 두어야 합니다
 
-`simulator`와 `build-module-fw` 이미지는 `linux/amd64` 전용이므로 Apple Silicon에서는 에뮬레이션으로 실행됩니다. 첫 실행이 눈에 띄게 느린 것은 정상입니다.
+`sdk8`부터 `simulator` 이미지는 Apple Silicon에서 에뮬레이션 없이 실행됩니다. `sdk7` 이하 `simulator` 이미지와 `build-module-fw` 이미지에는 amd64 바이너리가 들어 있어 Apple Silicon에서는 에뮬레이션으로 실행되며, 첫 실행이 눈에 띄게 느린 것은 정상입니다.
 
 Rancher Desktop의 Rosetta 지원(Preferences → Virtual Machine → Emulation)은 **켜지 마세요.** 지원되지 않으며, 켜면 시뮬레이터가 시작되지 않습니다.
 
@@ -800,7 +800,7 @@ Windows에서는 다른 서비스나 이전 Docker 세션이 필요한 호스트
 
 | 서비스 | 컨테이너 이름 | 호스트 포트 |
 |---|---|---|
-| `simulator` | `simulator` | 12345, 3601, 502, 12360 (UDP) |
+| `simulator` | `simulator` | 12345, 3600, 3601, 502, 12350 (UDP), 12360 (UDP) |
 | `build_fw` | `build-module-fw` | 5022 |
 | `build_ui` | `build-module-ui` | 5023, 3002, 8089 (UDP) |
 
@@ -808,7 +808,7 @@ Windows에서는 다른 서비스나 이전 Docker 세션이 필요한 호스트
 
 ```powershell
 # 필요한 포트가 이미 점유되어 있는지 확인
-netstat -ano | Select-String ":5023\b|:3002\b|:8089\b|:5022\b|:12345\b|:12360\b|:3601\b|:502\b"
+netstat -ano | Select-String ":5023\b|:3002\b|:8089\b|:5022\b|:12345\b|:12350\b|:12360\b|:3600\b|:3601\b|:502\b"
 ```
 
 마지막 열의 PID를 확인한 뒤 해당 프로세스를 조회합니다:
@@ -865,7 +865,7 @@ sudo usermod -aG docker $USER
 sudo rm -rf data
 ```
 
-로봇 모델 하나만 초기화하려면 해당 폴더 `data/<SDK_VERSION>/<ROBOT_MODEL>`만 지우세요 (예: `sudo rm -rf data/sdk7_1/M1013`).
+로봇 모델 하나만 초기화하려면 해당 폴더 `data/<SDK_VERSION>/<ROBOT_MODEL>`만 지우세요 (예: `sudo rm -rf data/sdk8/M1013`).
 
 #### `range of CPUs is from 0.01 to N.00, as there are only N CPUs available`
 
@@ -901,7 +901,7 @@ snap으로 설치한 Docker는 홈 디렉터리 안의 파일에만 접근할 �
 
 #### ARM64 PC
 
-`simulator`와 `build-module-fw` 이미지에는 amd64 바이너리가 들어 있습니다. ARM64 Linux에서는 호스트에 amd64 에뮬레이션(QEMU, binfmt_misc)이 등록되어 있어야 실행됩니다. 이 문서는 해당 설정을 다루지 않습니다.
+`sdk8`부터 `simulator` 이미지는 ARM64 Linux에서 에뮬레이션 없이 실행됩니다. `sdk7` 이하 `simulator` 이미지와 `build-module-fw` 이미지에는 amd64 바이너리가 들어 있어, ARM64 Linux에서는 호스트에 amd64 에뮬레이션(QEMU, binfmt_misc)이 등록되어 있어야 실행됩니다. 이 문서는 해당 설정을 다루지 않습니다.
 
 ## 라이선스
 
