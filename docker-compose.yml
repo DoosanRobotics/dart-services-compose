@@ -1,19 +1,21 @@
 services:
   simulator:
-    image: ghcr.io/doosanrobotics/simulator:${SDK_VERSION:-sdk7_1}
+    image: ghcr.io/doosanrobotics/simulator:${SDK_VERSION:-sdk8}
     container_name: simulator
     privileged: true
     stdin_open: true
     tty: true
     ports:
       - "12345:12345"
+      - "3600:3600"
       - "3601:3601"
       - "502:502"
+      - "12350:12350/udp"
       - "12360:12360/udp"
     environment:
       - ROBOT_MODEL=${ROBOT_MODEL:-M1013}
     volumes:
-      - ./data/${SDK_VERSION:-sdk7_1}/${ROBOT_MODEL:-M1013}:/home/dra/etc/data
+      - ./data/${SDK_VERSION:-sdk8}/${ROBOT_MODEL:-M1013}:/home/dra/etc/data
     # Fixed MAC: the controller serial number is derived from it. Without this,
     # Docker assigns a random MAC on every container (re)creation and the serial
     # changes (breaks DART Store third-party modules).
@@ -27,12 +29,25 @@ services:
 
   build_fw:
     profiles: ["build"]
-    image: ghcr.io/doosanrobotics/build-module-fw:latest
+    image: ghcr.io/doosanrobotics/build-module-fw:3.1.3_0
+    # amd64 only. Pinned so ARM64 hosts (Apple Silicon) always pull the amd64 image and
+    # run it under emulation, even if it is ever published as a multi-platform index
+    # without an arm64 entry ("no matching manifest for linux/arm64/v8").
+    platform: linux/amd64
     container_name: build-module-fw
     stdin_open: true
     tty: true
-    ports:
-      - "5022:22"
+    # Hardening. DRCF builds compile the uploaded source here, and sshd runs as root,
+    # so only the six capabilities it needs are kept (dropping any of them breaks
+    # startup or key login). No read_only: host keys are created in /etc/ssh on first start.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, SETUID, SETGID, SYS_CHROOT, AUDIT_WRITE]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 512
+    # Public keys shared with build_ui. build_ui logs in over the container network
+    # with a key, never a password, so SSH (port 22) is not published to the host.
+    volumes:
+      - buildsvc-ssh:/run/buildsvc-ssh
     cpus: 1.0
     mem_limit: 1g
     mem_reservation: 512m
@@ -42,22 +57,58 @@ services:
 
   build_ui:
     profiles: ["build"]
-    image: ghcr.io/doosanrobotics/build-module-ui:latest
+    image: ghcr.io/doosanrobotics/build-module-ui:3.1.3_0
     container_name: build-module-ui
     stdin_open: true
     tty: true
     ports:
       - "3002:3000"
       - "8089:8089/udp"
-      - "5023:22"
     environment:
       - BUILD_GCC_CONTAINER_IP_ADDR=build-module-fw
     depends_on:
       - build_fw
+    # Hardening. A build runs the uploaded project's own scripts, so the root
+    # filesystem is read-only and every capability is dropped.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 512
+    # Only these paths are writable. They are named volumes, not anonymous ones, so they
+    # are reattached after `down` and `up` (an anonymous volume would be left behind on
+    # every `down` and a new empty one created on `up`, which fills the disk and drops the
+    # build cache), and `docker compose --profile build down -v` removes them all.
+    # /tmp is not a tmpfs because yarn runs out of space on a small one.
+    volumes:
+      - buildsvc-tmp:/tmp
+      - buildsvc-temp:/app/src/temp
+      - buildsvc-out-dm:/app/src/outputDM
+      - buildsvc-out-dp:/app/src/outputDP
+      - buildsvc-out-drcf:/app/src/outputDRCF
+      - buildsvc-out-sf:/app/src/outputSF
+      - buildsvc-out-uc:/app/src/outputUC
+      - buildsvc-home:/home/node
+      - buildsvc-ssh:/run/buildsvc-ssh
     cpus: 2.0
-    mem_limit: 2g
+    # yarn install peaks at about 2 GB with 2 CPUs.
+    mem_limit: 4g
+    memswap_limit: 4g
     mem_reservation: 512m
     mem_swappiness: 0
     logging:
       driver: none
+
+volumes:
+  # SSH public keys shared by build_ui and build_fw (private keys never leave their container).
+  buildsvc-ssh:
+  # build_ui's writable paths (see build_ui above). Docker fills each one from the image the
+  # first time, with the image's owner (the non-root build user).
+  buildsvc-tmp:
+  buildsvc-temp:
+  buildsvc-out-dm:
+  buildsvc-out-dp:
+  buildsvc-out-drcf:
+  buildsvc-out-sf:
+  buildsvc-out-uc:
+  buildsvc-home:
 
