@@ -69,7 +69,7 @@ Edit `.env` to customize:
 
 | Variable | Default | Description |
 |---|---|---|
-| `SDK_VERSION` | `sdk7_1` | SDK version (`sdk2` ~ `sdk7`, `sdk7_1` = sdk7.1 for Dart-Platform v3.7.1) |
+| `SDK_VERSION` | `sdk8` | SDK version (`sdk2` ~ `sdk8`, `sdk7_1` = sdk7.1 for Dart-Platform v3.7.1) |
 | `ROBOT_MODEL` | `M1013` | Robot model (see options below) |
 | `SIMULATOR_CPU` | `4` | CPU cores allocated to simulator |
 | `SIMULATOR_MEMORY` | `2g` | Memory allocated to simulator |
@@ -98,7 +98,7 @@ Simulator data is automatically created under the directory where you run `docke
 
 ```
 data/
-└── sdk7_1/
+└── sdk8/
     └── M1013/
 ```
 
@@ -106,7 +106,7 @@ data/
 
 Fixes can land in `docker-compose.yml` as well as in the images, so update both. If you downloaded the ZIP instead of cloning, skip `git pull`: download the ZIP again and copy its files into your existing folder, keeping your `.env` and `data/`.
 
-If you edited `docker-compose.yml` yourself (for example the `127.0.0.1:` port prefix under Troubleshooting ▸ Linux), keep your edits: with git, run `git stash` before `git pull` and `git stash pop` after it. With the ZIP, re-apply your edits after copying the new files.
+If you edited `docker-compose.yml` yourself (for example the `127.0.0.1:` port prefix under Troubleshooting ▸ Linux), keep your edits: with git, run `git stash` before `git pull` and `git stash pop` after it. With the ZIP, re-apply your edits after copying the new files. If `git stash pop` reports a conflict, the new file changed the same lines (for example a port that was removed): keep the new version with `git checkout HEAD -- docker-compose.yml`, then add your edits again and run `git stash drop`.
 
 ```shell
 # 1. Get the latest compose files
@@ -119,9 +119,14 @@ docker compose --profile build up -d
 
 > **Fixed MAC address (`SIM_MAC_ADDRESS`):** If you update from a `docker-compose.yml` without `mac_address`, the controller serial number changes **once** on the first start, because the simulator MAC moves to the fixed default. Modules installed from DART Store may need to be reinstalled once. After that the serial stays the same across restarts.
 
+> **Build services 3.1.3_0:** `build-module-ui` and `build-module-fw` are pinned to the same version in `docker-compose.yml` and must be updated together: a new `build-module-ui` with an old `build-module-fw` (or the reverse) cannot run DRCF builds. The two commands above update and recreate both. What changes:
+> - SDK 8 modules can be built.
+> - `build-module-ui` runs as a non-root user with a read-only root filesystem and no Linux capabilities. Only its build folders are writable (named volumes `buildsvc-*`, kept across `down` and `up`). Its memory limit is 4 GB.
+> - DRCF builds connect from `build-module-ui` to `build-module-fw` with an SSH key that each installation generates on first start, instead of a fixed password. Password login to `build-module-fw` is disabled. The public keys are shared through the named volume `buildsvc-ssh`.
+
 ## Images
 
-Images are hosted on GitHub Container Registry (GHCR) and pulled automatically on `docker compose up`.
+Images are hosted on GitHub Container Registry (GHCR) and pulled automatically on `docker compose up`. The build images are pinned to a version tag in `docker-compose.yml` (currently `3.1.3_0`), so they change only when you update the compose files.
 
 - [`ghcr.io/doosanrobotics/simulator`](https://github.com/orgs/DoosanRobotics/packages/container/package/simulator)
 - [`ghcr.io/doosanrobotics/build-module-fw`](https://github.com/orgs/DoosanRobotics/packages/container/package/build-module-fw)
@@ -198,6 +203,17 @@ Compose reads `.env` from the directory the command runs in. Started from anywhe
 
 **Fix:** always run `docker compose` from the folder that contains `.env`. Confirm with `ls -a` (Mac/Linux) or `dir` (Windows) — `.env` must be listed.
 
+#### DRCF build fails with `FW SSH share is not ready`
+
+`build-module-ui` could not find the SSH keys it shares with `build-module-fw`. Either the two build containers are on different versions, or they were created from an older `docker-compose.yml` without the `buildsvc-ssh` volume. Update the compose files (see Update), then recreate both:
+
+```shell
+docker compose --profile build pull
+docker compose --profile build up -d --force-recreate build_ui build_fw
+```
+
+If it still fails, `docker compose --profile build down -v` removes the build folders and the shared keys (the `buildsvc-*` volumes; simulator data in `data/` is not touched). The keys are generated again on the next `up`.
+
 #### `Memory swappiness discarded` warning
 
 `docker-compose.yml` sets `mem_swappiness`, which Docker cannot apply when the kernel uses cgroup v2. That is the case in the Rancher Desktop VM and on current Linux distributions (Ubuntu 21.10+, Debian 11+, Fedora 31+), and WSL2 shows the same notice. This is a notice, not an error. No action needed.
@@ -214,7 +230,7 @@ Compose reads `.env` from the directory the command runs in. Started from anywhe
 
 #### UDP ports never appear on the host
 
-`docker-compose.yml` publishes `12360/udp` (simulator discovery) and `8089/udp` (build-module-ui), but nothing on the host can reach them: Rancher Desktop's default port forwarder (SSH) forwards **TCP only**.
+`docker-compose.yml` publishes `12350/udp` and `12360/udp` (simulator discovery — sdk8 and later / sdk7 and earlier) and `8089/udp` (build-module-ui), but nothing on the host can reach them: Rancher Desktop's default port forwarder (SSH) forwards **TCP only**.
 
 **Fix:** switch to the gRPC forwarder once per installation:
 
@@ -225,14 +241,14 @@ rdctl set --experimental.virtual-machine.ssh-port-forwarder=false
 Rancher Desktop restarts automatically (about 30 seconds). Verify that the port is bound:
 
 ```shell
-lsof -iUDP:12360
+lsof -iUDP:12350   # sdk7 and earlier: 12360
 ```
 
 Repeat this after a Rancher Desktop reinstall or `rdctl factory-reset`. Not required on Windows.
 
 #### Apple Silicon: slow first start, and Rosetta must stay off
 
-The `simulator` and `build-module-fw` images are `linux/amd64` only, so on Apple Silicon they run under emulation. A noticeably slow first start is expected.
+From `sdk8` on, the `simulator` image runs natively on Apple Silicon. The `sdk7` and earlier `simulator` images and the `build-module-fw` image contain amd64 binaries, so on Apple Silicon they run under emulation, and a noticeably slow first start is expected.
 
 Do **not** enable Rancher Desktop's Rosetta support (Preferences → Virtual Machine → Emulation). It is not supported here — the simulator fails to start with it enabled.
 
@@ -343,15 +359,14 @@ On Windows, services or previous Docker sessions may occupy required host ports,
 
 | Service | Container name | Host Ports |
 |---|---|---|
-| `simulator` | `simulator` | 12345, 3601, 502, 12360 (UDP) |
-| `build_fw` | `build-module-fw` | 5022 |
-| `build_ui` | `build-module-ui` | 5023, 3002, 8089 (UDP) |
+| `simulator` | `simulator` | 12345, 3600, 3601, 502, 12350 (UDP), 12360 (UDP) |
+| `build_ui` | `build-module-ui` | 3002, 8089 (UDP) |
 
 **Step 1 — Identify which ports are in use:**
 
 ```powershell
 # Check if any required ports are already occupied
-netstat -ano | Select-String ":5023\b|:3002\b|:8089\b|:5022\b|:12345\b|:12360\b|:3601\b|:502\b"
+netstat -ano | Select-String ":3002\b|:8089\b|:12345\b|:12350\b|:12360\b|:3600\b|:3601\b|:502\b"
 ```
 
 Note the PID from the last column and identify the process:
@@ -408,7 +423,7 @@ If `data/` does not exist yet, the Docker daemon creates it as `root`, and the s
 sudo rm -rf data
 ```
 
-To reset a single robot model only, delete its folder `data/<SDK_VERSION>/<ROBOT_MODEL>` instead, e.g. `sudo rm -rf data/sdk7_1/M1013`.
+To reset a single robot model only, delete its folder `data/<SDK_VERSION>/<ROBOT_MODEL>` instead, e.g. `sudo rm -rf data/sdk8/M1013`.
 
 #### `range of CPUs is from 0.01 to N.00, as there are only N CPUs available`
 
@@ -444,7 +459,7 @@ The snap can only access files under your home directory, and not inside hidden 
 
 #### ARM64 machines
 
-The `simulator` and `build-module-fw` images contain amd64 binaries. On ARM64 Linux they run only if amd64 emulation (QEMU via binfmt_misc) is registered on the host. This guide does not cover that setup.
+From `sdk8` on, the `simulator` image runs natively on ARM64 Linux. The `sdk7` and earlier `simulator` images and the `build-module-fw` image contain amd64 binaries, so on ARM64 Linux they run only if amd64 emulation (QEMU via binfmt_misc) is registered on the host. This guide does not cover that setup.
 
 ## License
 
@@ -526,7 +541,7 @@ docker compose --profile build up -d
 
 | 변수 | 기본값 | 설명 |
 |---|---|---|
-| `SDK_VERSION` | `sdk7_1` | SDK 버전 (`sdk2` ~ `sdk7`, `sdk7_1` = sdk7.1, Dart-Platform v3.7.1) |
+| `SDK_VERSION` | `sdk8` | SDK 버전 (`sdk2` ~ `sdk8`, `sdk7_1` = sdk7.1, Dart-Platform v3.7.1) |
 | `ROBOT_MODEL` | `M1013` | 로봇 모델 (아래 목록 참고) |
 | `SIMULATOR_CPU` | `4` | 시뮬레이터에 할당할 CPU 코어 수 |
 | `SIMULATOR_MEMORY` | `2g` | 시뮬레이터에 할당할 메모리 |
@@ -555,7 +570,7 @@ docker compose --profile build down
 
 ```
 data/
-└── sdk7_1/
+└── sdk8/
     └── M1013/
 ```
 
@@ -563,7 +578,7 @@ data/
 
 수정 사항은 이미지뿐 아니라 `docker-compose.yml` 에도 들어가므로 둘 다 업데이트하세요. git 대신 ZIP 으로 받았다면 `git pull` 은 건너뛰고, ZIP 을 다시 내려받아 기존 폴더에 파일을 덮어쓰세요. `.env` 와 `data/` 는 그대로 두세요.
 
-`docker-compose.yml` 을 직접 고쳤다면 (예: 문제 해결 ▸ Linux 전용의 `127.0.0.1:` 포트 설정) 고친 내용을 지키세요. git 은 `git pull` 전에 `git stash`, 후에 `git stash pop` 을 실행하세요. ZIP 은 새 파일을 덮어쓴 뒤 고친 부분을 다시 적용하세요.
+`docker-compose.yml` 을 직접 고쳤다면 (예: 문제 해결 ▸ Linux 전용의 `127.0.0.1:` 포트 설정) 고친 내용을 지키세요. git 은 `git pull` 전에 `git stash`, 후에 `git stash pop` 을 실행하세요. ZIP 은 새 파일을 덮어쓴 뒤 고친 부분을 다시 적용하세요. `git stash pop` 이 충돌을 알리면 새 파일이 같은 줄을 바꾼 것입니다(예: 지워진 포트). `git checkout HEAD -- docker-compose.yml` 로 새 파일을 받은 뒤 고친 부분을 다시 적용하고 `git stash drop` 을 실행하세요.
 
 ```shell
 # 1. 최신 compose 파일 받기
@@ -576,9 +591,14 @@ docker compose --profile build up -d
 
 > **MAC 주소 고정 (`SIM_MAC_ADDRESS`):** `mac_address` 가 없던 `docker-compose.yml` 에서 업데이트하면, 시뮬레이터 MAC 이 고정 기본값으로 바뀌므로 처음 실행할 때 컨트롤러 시리얼 번호가 **한 번** 바뀝니다. DART Store 에서 설치한 모듈은 한 번 다시 설치해야 할 수 있습니다. 그 뒤로는 재시작해도 시리얼이 유지됩니다.
 
+> **빌드 서비스 3.1.3_0:** `build-module-ui` 와 `build-module-fw` 는 `docker-compose.yml` 에서 같은 버전으로 고정되며 항상 함께 업데이트해야 합니다. 새 `build-module-ui` 와 옛 `build-module-fw`(또는 그 반대) 조합으로는 DRCF 빌드가 되지 않습니다. 위 두 명령이 둘 다 업데이트하고 다시 만듭니다. 바뀌는 점:
+> - SDK 8 모듈을 빌드할 수 있습니다.
+> - `build-module-ui` 는 root 가 아닌 사용자로, 읽기 전용 루트 파일 시스템과 Linux capability 없이 실행됩니다. 빌드 폴더만 쓸 수 있습니다(이름 있는 볼륨 `buildsvc-*`, `down` 뒤 `up` 해도 유지). 메모리 한도는 4 GB 입니다.
+> - DRCF 빌드는 `build-module-ui` 가 `build-module-fw` 에 고정 비밀번호 대신, 설치마다 첫 실행 때 만들어지는 SSH 키로 접속합니다. `build-module-fw` 의 비밀번호 로그인은 꺼집니다. 공개키는 이름 있는 볼륨 `buildsvc-ssh` 로 공유합니다.
+
 ## 이미지
 
-이미지는 GitHub Container Registry (GHCR)에서 제공되며, `docker compose up` 시 자동으로 내려받습니다.
+이미지는 GitHub Container Registry (GHCR)에서 제공되며, `docker compose up` 시 자동으로 내려받습니다. 빌드 이미지는 `docker-compose.yml` 에 버전 태그(지금 `3.1.3_0`)로 고정되어 있어, compose 파일을 업데이트할 때만 바뀝니다.
 
 - [`ghcr.io/doosanrobotics/simulator`](https://github.com/orgs/DoosanRobotics/packages/container/package/simulator)
 - [`ghcr.io/doosanrobotics/build-module-fw`](https://github.com/orgs/DoosanRobotics/packages/container/package/build-module-fw)
@@ -655,6 +675,17 @@ Compose는 명령을 실행한 디렉터리에서 `.env`를 읽습니다. 다른
 
 **해결:** 항상 `.env`가 있는 폴더에서 `docker compose`를 실행하세요. `ls -a` (Mac/Linux) 또는 `dir` (Windows)로 `.env`가 보이는지 확인할 수 있습니다.
 
+#### DRCF 빌드가 `FW SSH share is not ready` 로 실패합니다
+
+`build-module-ui` 가 `build-module-fw` 와 공유하는 SSH 키를 찾지 못했습니다. 두 빌드 컨테이너의 버전이 다르거나, `buildsvc-ssh` 볼륨이 없던 옛 `docker-compose.yml` 로 만들어진 경우입니다. compose 파일을 업데이트한 뒤(업데이트 참고) 둘 다 다시 만드세요:
+
+```shell
+docker compose --profile build pull
+docker compose --profile build up -d --force-recreate build_ui build_fw
+```
+
+그래도 실패하면 `docker compose --profile build down -v` 로 빌드 폴더와 공유 키(`buildsvc-*` 볼륨)를 지우세요(`data/` 의 시뮬레이터 데이터는 지워지지 않습니다). 다음 `up` 때 키가 다시 만들어집니다.
+
 #### `Memory swappiness discarded` 경고
 
 `docker-compose.yml`이 `mem_swappiness`를 지정하지만, 커널이 cgroup v2를 쓰면 Docker가 이 값을 적용하지 못해 나오는 알림입니다. Rancher Desktop VM과 최근 Linux 배포판(Ubuntu 21.10+, Debian 11+, Fedora 31+)이 여기에 해당하며, WSL2에서도 같은 알림이 나옵니다. 오류가 아니며 별도 조치가 필요 없습니다.
@@ -671,7 +702,7 @@ Compose는 명령을 실행한 디렉터리에서 `.env`를 읽습니다. 다른
 
 #### 호스트에서 UDP 포트가 열리지 않습니다
 
-`docker-compose.yml`은 `12360/udp` (시뮬레이터 자동 검색)와 `8089/udp` (build-module-ui)를 노출하지만, 호스트에서는 이 포트에 접근할 수 없습니다. Rancher Desktop의 기본 포트 포워더(SSH)가 **TCP 만** 전달하기 때문입니다.
+`docker-compose.yml`은 `12350/udp`·`12360/udp` (시뮬레이터 자동 검색 — sdk8 이후 / sdk7 이전)와 `8089/udp` (build-module-ui)를 노출하지만, 호스트에서는 이 포트에 접근할 수 없습니다. Rancher Desktop의 기본 포트 포워더(SSH)가 **TCP 만** 전달하기 때문입니다.
 
 **해결:** gRPC 포워더로 전환합니다. 설치 후 한 번만 실행하면 됩니다:
 
@@ -682,14 +713,14 @@ rdctl set --experimental.virtual-machine.ssh-port-forwarder=false
 Rancher Desktop이 자동으로 재시작됩니다 (약 30초). 포트가 바인딩되었는지 확인합니다:
 
 ```shell
-lsof -iUDP:12360
+lsof -iUDP:12350   # sdk7 이전: 12360
 ```
 
 Rancher Desktop을 재설치하거나 `rdctl factory-reset`을 실행한 뒤에는 다시 설정해야 합니다. Windows에서는 필요하지 않습니다.
 
 #### Apple Silicon: 첫 실행이 느리며, Rosetta는 반드시 꺼 두어야 합니다
 
-`simulator`와 `build-module-fw` 이미지는 `linux/amd64` 전용이므로 Apple Silicon에서는 에뮬레이션으로 실행됩니다. 첫 실행이 눈에 띄게 느린 것은 정상입니다.
+`sdk8`부터 `simulator` 이미지는 Apple Silicon에서 에뮬레이션 없이 실행됩니다. `sdk7` 이하 `simulator` 이미지와 `build-module-fw` 이미지에는 amd64 바이너리가 들어 있어 Apple Silicon에서는 에뮬레이션으로 실행되며, 첫 실행이 눈에 띄게 느린 것은 정상입니다.
 
 Rancher Desktop의 Rosetta 지원(Preferences → Virtual Machine → Emulation)은 **켜지 마세요.** 지원되지 않으며, 켜면 시뮬레이터가 시작되지 않습니다.
 
@@ -800,15 +831,14 @@ Windows에서는 다른 서비스나 이전 Docker 세션이 필요한 호스트
 
 | 서비스 | 컨테이너 이름 | 호스트 포트 |
 |---|---|---|
-| `simulator` | `simulator` | 12345, 3601, 502, 12360 (UDP) |
-| `build_fw` | `build-module-fw` | 5022 |
-| `build_ui` | `build-module-ui` | 5023, 3002, 8089 (UDP) |
+| `simulator` | `simulator` | 12345, 3600, 3601, 502, 12350 (UDP), 12360 (UDP) |
+| `build_ui` | `build-module-ui` | 3002, 8089 (UDP) |
 
 **1단계 — 어떤 포트가 사용 중인지 확인:**
 
 ```powershell
 # 필요한 포트가 이미 점유되어 있는지 확인
-netstat -ano | Select-String ":5023\b|:3002\b|:8089\b|:5022\b|:12345\b|:12360\b|:3601\b|:502\b"
+netstat -ano | Select-String ":3002\b|:8089\b|:12345\b|:12350\b|:12360\b|:3600\b|:3601\b|:502\b"
 ```
 
 마지막 열의 PID를 확인한 뒤 해당 프로세스를 조회합니다:
@@ -865,7 +895,7 @@ sudo usermod -aG docker $USER
 sudo rm -rf data
 ```
 
-로봇 모델 하나만 초기화하려면 해당 폴더 `data/<SDK_VERSION>/<ROBOT_MODEL>`만 지우세요 (예: `sudo rm -rf data/sdk7_1/M1013`).
+로봇 모델 하나만 초기화하려면 해당 폴더 `data/<SDK_VERSION>/<ROBOT_MODEL>`만 지우세요 (예: `sudo rm -rf data/sdk8/M1013`).
 
 #### `range of CPUs is from 0.01 to N.00, as there are only N CPUs available`
 
@@ -901,7 +931,7 @@ snap으로 설치한 Docker는 홈 디렉터리 안의 파일에만 접근할 �
 
 #### ARM64 PC
 
-`simulator`와 `build-module-fw` 이미지에는 amd64 바이너리가 들어 있습니다. ARM64 Linux에서는 호스트에 amd64 에뮬레이션(QEMU, binfmt_misc)이 등록되어 있어야 실행됩니다. 이 문서는 해당 설정을 다루지 않습니다.
+`sdk8`부터 `simulator` 이미지는 ARM64 Linux에서 에뮬레이션 없이 실행됩니다. `sdk7` 이하 `simulator` 이미지와 `build-module-fw` 이미지에는 amd64 바이너리가 들어 있어, ARM64 Linux에서는 호스트에 amd64 에뮬레이션(QEMU, binfmt_misc)이 등록되어 있어야 실행됩니다. 이 문서는 해당 설정을 다루지 않습니다.
 
 ## 라이선스
 
